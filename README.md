@@ -9,6 +9,13 @@ npm run dev
 ```
 Then open the local URL printed by Vite.
 
+## Deploy to GitHub Pages
+In the repository's **Settings → Pages**, choose **GitHub Actions** as the source.
+Push to `main` or run the deploy workflow manually from the Actions tab. The site
+is published at https://theodoredacunha.github.io/crowdsim/. If the repository
+name changes, update the Vite `base` path to match. Browser-local saved parks do
+not transfer between localhost and the published site; export and import them.
+
 ## Included
 - Top-down park canvas with optional grid, unbounded panning, and zoom
 - Select multiple elements with Shift+click, or Shift+drag a box on empty space; drag any selected element to move the group, and press Delete (or use the inspector) to remove them all
