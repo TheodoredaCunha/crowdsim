@@ -92,7 +92,7 @@ type Props={
   renderItems:()=>ReactNode;
   view:View;
   setView:Dispatch<SetStateAction<View>>;
-  svgRef:RefObject<SVGSVGElement>;
+  svgRef:RefObject<SVGSVGElement|null>;
   showElevation:boolean;
   setShowElevation:(v:boolean)=>void;
   showGrid:boolean;
@@ -194,17 +194,20 @@ export function TerrainEditor({terrain,setTerrain,record,renderItems,view,setVie
     e.stopPropagation();
     const orig=kind==="zone"?terrain.zones.find(z=>z.id===id):kind==="ramp"?terrain.ramps.find(r=>r.id===id):terrain.stairs.find(s=>s.id===id);
     if(!orig)return;
-    svgRef.current?.setPointerCapture(e.pointerId);
     setSel({kind,id});
+    e.preventDefault();svgRef.current?.setPointerCapture(e.pointerId);
     drag.current={kind:"move",start:point(e),orig,moved:false};
   };
-  const beginHandle=(e:ReactPointerEvent,d:Drag)=>{if(e.button!==0)return;e.stopPropagation();svgRef.current?.setPointerCapture(e.pointerId);drag.current=d};
+  const beginHandle=(e:ReactPointerEvent,d:Drag)=>{if(e.button!==0)return;e.preventDefault();e.stopPropagation();svgRef.current?.setPointerCapture(e.pointerId);drag.current=d};
 
   const onDown=(e:ReactPointerEvent<SVGSVGElement>)=>{
-    if(e.button===1||e.button===2||(e.button===0&&tool==="select")){
+    if(e.button===2){
       e.preventDefault();pan.current={x:e.clientX,y:e.clientY};setPanning(true);e.currentTarget.setPointerCapture(e.pointerId);
-      if(e.button===0)setSel(null);
       return;
+    }
+    if(e.button===0&&tool==="select"){setSel(null);return}
+    if(e.button===0&&tool==="brush"){
+      e.preventDefault();record();e.currentTarget.setPointerCapture(e.pointerId);brushing.current="";paintAt(point(e),e.shiftKey);return;
     }
     if(e.button!==0)return;
     const p=snapPoint(point(e),e.altKey);
@@ -214,8 +217,6 @@ export function TerrainEditor({terrain,setTerrain,record,renderItems,view,setVie
     }else if(tool==="ramp"||tool==="stairs"){
       if(!connStart)setConnStart(p);
       else if(Math.hypot(p.x-connStart.x,p.y-connStart.y)>=SNAP)addConnector(tool,connStart,p);
-    }else if(tool==="brush"){
-      record();e.currentTarget.setPointerCapture(e.pointerId);brushing.current="";paintAt(point(e),e.shiftKey);
     }
   };
 
@@ -268,7 +269,7 @@ export function TerrainEditor({terrain,setTerrain,record,renderItems,view,setVie
   };
   const zoneHandles=(z:ElevationZone)=><g>
     {z.polygon.map((p,i)=>{const q=z.polygon[(i+1)%z.polygon.length],m=mid(p,q);return <g key={i}>
-      <circle cx={m.x} cy={m.y} r="5" fill="#dff1dc" stroke={SELECT_COLOR} strokeWidth="1.5" style={{cursor:"copy"}} onPointerDown={e=>{e.stopPropagation();record();patchZone(z.id,{polygon:[...z.polygon.slice(0,i+1),snapPoint(m,false),...z.polygon.slice(i+1)]})}}><title>Click to add a vertex</title></circle>
+      <circle cx={m.x} cy={m.y} r="5" fill="#dff1dc" stroke={SELECT_COLOR} strokeWidth="1.5" style={{cursor:"copy"}} onPointerDown={e=>{if(e.button!==0)return;e.stopPropagation();record();patchZone(z.id,{polygon:[...z.polygon.slice(0,i+1),snapPoint(m,false),...z.polygon.slice(i+1)]})}}><title>Click to add a vertex</title></circle>
     </g>})}
     {z.polygon.map((p,i)=><circle key={`v${i}`} cx={p.x} cy={p.y} r="7" fill="#fff" stroke={SELECT_COLOR} strokeWidth="2" style={{cursor:"move"}}
       onPointerDown={e=>beginHandle(e,{kind:"vertex",index:i,orig:z,moved:false})}
@@ -288,7 +289,7 @@ export function TerrainEditor({terrain,setTerrain,record,renderItems,view,setVie
         {([["select","↖","Select / edit"],["zone","⬠","Draw Elevation Area"],["ramp","◿","Ramp"],["stairs","☰","Staircase"],["brush","✎","Elevation brush"]] as const).map(([t,icon,label])=>
           <button key={t} className={`tool ${tool===t?"chosen":""}`} onClick={()=>chooseTool(t)}><span>{icon}</span>{label}</button>)}
       </div>
-      <div className="hint">{tool==="select"?"Click an area, ramp or staircase to edit it. Drag empty space to pan.":tool==="zone"?"Click to add corners. Click the first point, press Enter, or use Finish area to close the shape. Esc cancels.":tool==="ramp"||tool==="stairs"?`Click the start point, then the end point. Start and end elevations are read from the terrain.`:"Drag to sculpt: the brush eases terrain toward the brush height with soft slopes, so repeated strokes build it up. Hold Shift to lower. Use Erase to remove painted elevation."}</div>
+      <div className="hint">{tool==="select"?"Left-click an area, ramp or staircase to select it, and left-drag to move it. Right-drag to pan.":tool==="zone"?"Click to add corners. Click the first point, press Enter, or use Finish area to close the shape. Esc cancels.":tool==="ramp"||tool==="stairs"?`Click the start point, then the end point. Start and end elevations are read from the terrain.`:"Left-drag to sculpt. Hold Shift to lower. Use Erase to remove painted elevation."}</div>
       {tool==="zone"&&<button className="primary full" disabled={points.length<3} onClick={()=>finishZone()}>Finish area ({points.length} points)</button>}
       {(tool==="zone"||tool==="brush")&&<div className="field"><label>{tool==="zone"?"Height for new areas (m)":"Brush height (m)"}</label><input type="number" step="0.5" value={newHeight} onChange={e=>setNewHeight(num(e.target.value))}/></div>}
       {tool==="brush"&&<>
@@ -337,7 +338,7 @@ export function TerrainEditor({terrain,setTerrain,record,renderItems,view,setVie
         <div className="field"><label>Name</label><input value={zone.name} onChange={e=>edit("name",()=>patchZone(zone.id,{name:e.target.value}))}/></div>
         <div className="field"><label>Height (m)</label><input type="number" step="0.5" value={zone.height} onChange={e=>{const h=num(e.target.value);edit("height",()=>patchZone(zone.id,{height:h,color:zoneShade(h)}))}}/></div>
         <div className="field"><label>Color</label><div className="two-fields"><input type="color" value={/^#[0-9a-f]{6}$/i.test(zone.color)?zone.color:"#9fd09b"} onChange={e=>edit("color",()=>patchZone(zone.id,{color:e.target.value}))}/><button className="ghost" onClick={()=>edit("color",()=>patchZone(zone.id,{color:zoneShade(zone.height)}))}>Auto</button></div></div>
-        <div className="hint">{zone.polygon.length} corners. Drag corners to reshape, click the small dots to add corners, double-click a corner to remove it.</div>
+        <div className="hint">{zone.polygon.length} corners. Left-drag corners to reshape, click the small dots to add corners, double-click a corner to remove it.</div>
         <button className="danger full" onClick={removeSelected}>Delete area</button>
       </>}
       {connector&&<>

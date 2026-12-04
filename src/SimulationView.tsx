@@ -21,7 +21,7 @@ type Props = {
   onStatus: (s: "idle" | "running" | "paused") => void;
   view: View;
   setView: Dispatch<SetStateAction<View>>;
-  svgRef: RefObject<SVGSVGElement>;
+  svgRef: RefObject<SVGSVGElement | null>;
   showGrid: boolean;
   showElevation: boolean;
   renderItems: () => ReactNode;
@@ -60,7 +60,7 @@ export function SimulationView({ engine, park, config, setConfig, agents, setAge
   const debugRef = useRef(debug); debugRef.current = debug;
   const viewRef = useRef(view); viewRef.current = view;
   const selectedRef = useRef(selectedId); selectedRef.current = selectedId;
-  const panRef = useRef<{ x: number; y: number; moved: number } | null>(null);
+  const panRef = useRef<{ x: number; y: number; moved: number; button: number } | null>(null);
 
   // Navigation data is built from the park whenever we are idle, so debug views work before pressing Start.
   useEffect(() => { engine.prepare(park); setStats(engine.stats()); }, [engine, park]);
@@ -127,13 +127,13 @@ export function SimulationView({ engine, park, config, setConfig, agents, setAge
   const chooseSpeed = (s: number) => { engine.speed = s; setSpeed(s); };
   const num = (key: keyof SimConfig, min: number, max: number) => (e: { target: { value: string } }) => { const v = +e.target.value; if (Number.isFinite(v)) setConfig(c => ({ ...c, [key]: Math.min(max, Math.max(min, v)) })); };
 
-  // Drag to pan; a click (no drag) picks the nearest visitor.
-  const onDown = (e: ReactPointerEvent<SVGSVGElement>) => { e.currentTarget.setPointerCapture(e.pointerId); panRef.current = { x: e.clientX, y: e.clientY, moved: 0 }; };
+  // Right-drag to pan; a left click picks the nearest visitor.
+  const onDown = (e: ReactPointerEvent<SVGSVGElement>) => { if(e.button!==0&&e.button!==2)return; e.currentTarget.setPointerCapture(e.pointerId); panRef.current = { x: e.clientX, y: e.clientY, moved: 0, button:e.button }; };
   const onMove = (e: ReactPointerEvent<SVGSVGElement>) => {
     const p = panRef.current; if (!p) return;
     const rect = e.currentTarget.getBoundingClientRect(), dx = e.clientX - p.x, dy = e.clientY - p.y;
     p.moved += Math.abs(dx) + Math.abs(dy); p.x = e.clientX; p.y = e.clientY;
-    if (p.moved > 4) setView(v => ({ ...v, x: v.x - dx * v.w / rect.width, y: v.y - dy * v.w / rect.width }));
+    if (p.button===2 && p.moved > 4) setView(v => ({ ...v, x: v.x - dx * v.w / rect.width, y: v.y - dy * v.w / rect.width }));
   };
   const onUp = (e: ReactPointerEvent<SVGSVGElement>) => {
     const p = panRef.current; panRef.current = null;
@@ -198,7 +198,7 @@ export function SimulationView({ engine, park, config, setConfig, agents, setAge
         </svg>
         <canvas ref={canvasRef} className="sim-overlay" />
       </div>
-      <div className="canvas-footer"><span>Drag to pan · scroll to zoom · click a visitor to inspect it</span><span>{stats.walkable.toLocaleString()} walkable cells · {stats.destinations} destinations · {stats.entrances} entrances</span></div>
+      <div className="canvas-footer"><span>Right-drag to pan · scroll to zoom · click a visitor to inspect it</span><span>{stats.walkable.toLocaleString()} walkable cells · {stats.destinations} destinations · {stats.entrances} entrances</span></div>
     </section>
     <aside className="sidebar right">
       <div className="side-heading"><div><b>Statistics</b><small>Live simulation data</small></div></div>

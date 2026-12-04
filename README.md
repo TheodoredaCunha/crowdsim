@@ -18,12 +18,16 @@ not transfer between localhost and the published site; export and import them.
 
 ## Included
 - Top-down park canvas with optional grid, unbounded panning, and zoom
-- Select multiple elements with Shift+click, or Shift+drag a box on empty space; drag any selected element to move the group, and press Delete (or use the inspector) to remove them all
+- Select with left-click; Shift+click or left-drag an empty area to select multiple elements. Left-drag a selected element to move the selection and press Delete or use the inspector to remove it.
+- Right-click a selected element to copy or delete it, or group and ungroup a multiple selection. Groups select and move together and are saved with the park.
+- Selection measurements show the combined footprint area (overlap counted once), plus the width and height of its bounding box. Curves are approximated for the area measurement.
+- Drag a selection box to measure its rectangular area, width, and height, even over empty space. Click elsewhere or press Escape to dismiss it.
 - Select, move, and resize placed map elements
 - Place entrance markers where visitors enter the park
-- All areas outside trees and building footprints are walkable, including entrances
-- Paint trees by selecting the tree tool and dragging across the map (click for a single tree)
-- Obstacle library and Obstacle editor (walls, lakes, fountains, statues, custom geometry); items can be rotated with the ↻ handle (15° snap, 16-unit drag snap; hold Alt to disable) and library cards have Edit buttons that open the matching editor
+- All areas outside trees, obstacles and building footprints are walkable, including entrances
+- Paint bushes, trees, and tall trees by left-dragging with the corresponding tool.
+- Draw rectangular or elliptical obstacles by left-dragging, or create a freeform polygon by left-clicking points and selecting Finish polygon. Existing saved obstacles are preserved.
+- Rotate items by left-dragging the ↻ handle (15° snap, 16-unit movement snap; hold Alt to disable).
 - Terrain & Elevation tab: polygon elevation areas (name, height, color, editable vertices), elevation brush, ramps (auto length/slope), staircases, green elevation shading with a toggle, and validation that flags unconnected level changes. Buildings inherit terrain elevation, with an optional override. Terrain data is stored separately (`terrain` in the JSON); older files load at 0 m. `src/terrain.ts` exposes `elevationAt`, `connectivity` and `validateTerrain` for a future simulation.
 - Four preset buildings (ride, restaurant, gift shop, toilet) with distinctive multi-shape footprints, each with at least one entrance
 - Separate Building Workshop for composing custom footprints from rectangles/squares, circles/ellipses, and freeform polygons; custom buildings need at least one entrance, placed with the workshop's Entrance tool
@@ -45,7 +49,7 @@ not transfer between localhost and the published site; export and import them.
 This is a layout builder with a first-iteration crowd simulation (a single General Visitor archetype). The node-based behaviour editor, queues and agent needs are not implemented yet; the behaviour interface in `simBehavior.ts` is the extension point. The exported JSON is the hand-off format for the simulation.
 
 ## Notes / next steps
-- On the layout canvas, drag empty space with Select active to pan, or middle-drag with any tool. Scroll to zoom around the pointer; use the zoom controls to zoom or reset the view. The building workshop remains a fixed canvas.
+- On the layout canvas, right-drag to pan. Scroll to zoom around the pointer; use the zoom controls to zoom or reset the view. The building workshop remains a fixed canvas and uses left-drag to draw shapes.
 - The footprint editor currently supports additive shapes. Freeform polygons are created by clicking points.
 - Unsupported legacy elements (paths, statues, fountains) are removed when an older saved or imported layout is loaded; other elements and building designs are retained.
 - This is a starter implementation, not a production CAD editor. Undo/redo, snapping, collision checks, and robust polygon editing are natural next additions.
