@@ -4,8 +4,6 @@ import { defaultDurationBounds, gaussian, type DurationBounds } from "./visitDur
 
 /* ---------- data-driven trait definitions (add an entry here and the designer shows it) ---------- */
 
-// Interests are keyed by free-form building labels. These are only suggestions offered in the designer.
-export const SUGGESTED_LABELS = ["coasters", "gentleRides", "water", "scenery", "shopping", "food", "photography", "characters", "shows"];
 export const normalizeLabel = (s: string) => s.trim().toLowerCase().slice(0, 40);
 
 export type TraitDef = { id: string; label: string; group: string; hint?: string };
@@ -67,17 +65,15 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 
 type Profile = {
   name: string; description: string; color: string; icon: string;
-  interests?: Record<string, number>; tendencies?: Record<string, number>; reactions?: Record<string, number>;
-  social?: Partial<AgentArchetype["social"]>;
 };
 
 function build(id: string, p: Profile): AgentArchetype {
   return {
     id, name: p.name, description: p.description, color: p.color, icon: p.icon, enabled: true,
-    interests: Object.fromEntries(Object.entries(p.interests ?? {}).map(([k, v]) => [normalizeLabel(k), { mode: "enabled" as const, intensity: v }])),
-    tendencies: Object.fromEntries(TENDENCY_DEFS.map(d => [d.id, p.tendencies?.[d.id] ?? 50])),
-    reactions: Object.fromEntries(REACTION_DEFS.map(d => [d.id, p.reactions?.[d.id] ?? 50])),
-    social: { groupSize: [1, 3], groupProbability: 30, cohesion: 50, leaderTendency: 50, formation: "loose", ...p.social },
+    interests: {},
+    tendencies: Object.fromEntries(TENDENCY_DEFS.map(d => [d.id, 50])),
+    reactions: Object.fromEntries(REACTION_DEFS.map(d => [d.id, 50])),
+    social: { groupSize: [1, 3], groupProbability: 30, cohesion: 50, leaderTendency: 50, formation: "loose" },
     advanced: { traitVariation: 12, speedVariation: 15 },
   };
 }
@@ -91,48 +87,13 @@ export function duplicateArchetype(a: AgentArchetype): AgentArchetype {
   return { ...copy, id: uid(), name: `${a.name} copy` };
 }
 
-export function defaultArchetypes(): AgentArchetype[] {
-  return [
-    build("thrill-seeker", {
-      name: "Thrill Seeker", description: "Chases the biggest rides and will walk far for them.", color: "#d6453a", icon: "🎢",
-      interests: { coasters: 100, gentleRides: 20, water: 70, scenery: 15, shopping: 10, food: 40, photography: 20, characters: 10, shows: 20 },
-      tendencies: { walkingSpeed: 70, urgency: 70, wandering: 25, stopping: 20, attractions: 95, shopping: 10, photography: 20, exploration: 60 },
-      reactions: { queuePatience: 70, crowdTolerance: 65, destinationCommitment: 70, fatigueSensitivity: 30 },
-      social: { groupProbability: 35, groupSize: [1, 4], cohesion: 40 },
-    }),
-    build("casual-visitor", {
-      name: "Casual Visitor", description: "Wanders around and visits whatever looks interesting.", color: "#4aa36b", icon: "🙂",
-      tendencies: { wandering: 70, stopping: 50, exploration: 60 },
-      social: { groupProbability: 35, groupSize: [1, 3] },
-    }),
-    build("family", {
-      name: "Family with Children", description: "Gentle rides, characters and plenty of breaks, travelling together.", color: "#e0a030", icon: "👨‍👩‍👧",
-      interests: { coasters: 15, gentleRides: 90, water: 55, scenery: 45, shopping: 60, food: 65, photography: 55, characters: 85, shows: 60 },
-      tendencies: { walkingSpeed: 30, urgency: 30, stopping: 65, rest: 70, food: 60, shopping: 55, groupPreference: 95, leaveGroups: 5 },
-      reactions: { queuePatience: 40, crowdTolerance: 40, fatigueSensitivity: 70, destinationCommitment: 55 },
-      social: { groupSize: [3, 5], groupProbability: 90, cohesion: 90, leaderTendency: 70, formation: "compact" },
-    }),
-    build("photographer", {
-      name: "Photographer", description: "Slow and scenic: lingers wherever the view is good.", color: "#6a5acd", icon: "📷",
-      interests: { coasters: 30, gentleRides: 30, water: 40, scenery: 95, shopping: 20, food: 40, photography: 100, characters: 35, shows: 35 },
-      tendencies: { walkingSpeed: 35, urgency: 20, wandering: 65, stopping: 80, photography: 90, exploration: 80, attractions: 35 },
-      reactions: { crowdTolerance: 35, queuePatience: 50, curiosity: 80 },
-      social: { groupProbability: 15, groupSize: [1, 2] },
-    }),
-    build("food-enthusiast", {
-      name: "Food Enthusiast", description: "Always on the lookout for the next meal.", color: "#d9772b", icon: "🍔",
-      interests: { coasters: 25, gentleRides: 35, water: 30, scenery: 40, shopping: 40, food: 100, photography: 40, characters: 20, shows: 30 },
-      tendencies: { food: 95, attractions: 35, stopping: 60, rest: 55 },
-      social: { groupProbability: 40, groupSize: [1, 3] },
-    }),
-  ];
-}
-
 /* ---------- population ---------- */
 
 export type PopulationEntry = { archetypeId: string; enabled: boolean; percentage: number; count: number };
 export type PopulationDistribution = { mode: "percentage" | "exact"; totalPopulation: number; archetypes: PopulationEntry[] };
-export type SpawnSettings = { gradual: boolean; initialPopulation: number; groupSpawning: boolean };
+export const MAX_GROUP_TEMPLATE_SIZE = 10;
+export type GroupTemplate = { id: string; name: string; count: number; members: { archetypeId: string; count: number }[] };
+export type SpawnSettings = { gradual: boolean; initialPopulation: number; groupSpawning: boolean; groupTemplates: GroupTemplate[] };
 
 /** Simulation-wide motivation that every agent shares, whatever its archetype. */
 export type SimObjective = { id: string; name: string; description: string; strength: number; categoryBias: Record<string, number> };
@@ -155,13 +116,11 @@ export type AgentSettings = {
 };
 
 export function defaultAgentSettings(): AgentSettings {
-  const archetypes = defaultArchetypes();
-  const shares = [30, 25, 20, 15, 10];
+  const archetypes: AgentArchetype[] = [];
   const population: PopulationDistribution = {
-    mode: "percentage", totalPopulation: 200,
-    archetypes: archetypes.map((a, i) => ({ archetypeId: a.id, enabled: true, percentage: shares[i] ?? 0, count: Math.round(200 * (shares[i] ?? 0) / 100) })),
+    mode: "percentage", totalPopulation: 200, archetypes: [],
   };
-  return { archetypes, population, spawn: { gradual: true, initialPopulation: 0, groupSpawning: true }, objectives: defaultObjectives(), activeObjectiveId: "theme-park", durations: { ...defaultDurationBounds } };
+  return { archetypes, population, spawn: { gradual: true, initialPopulation: 0, groupSpawning: true, groupTemplates: [] }, objectives: defaultObjectives(), activeObjectiveId: "theme-park", durations: { ...defaultDurationBounds } };
 }
 
 /** Splits `total` into whole numbers proportional to `weights` (largest remainder), always summing to `total`. */
@@ -238,9 +197,39 @@ export function convertMode(pop: PopulationDistribution, archetypes: AgentArchet
 export function populationIssues(pop: PopulationDistribution, archetypes: AgentArchetype[]): string[] {
   const issues: string[] = [];
   const active = activeEntries(pop, archetypes);
-  if (!active.length) issues.push("Enable at least one visitor type.");
+  if (!archetypes.length) issues.push("Create at least one agent in the Agent designer before starting.");
+  else if (!active.length) issues.push("Enable at least one visitor type.");
   else if (pop.mode === "percentage" && Math.round(percentageSum(pop, archetypes)) !== 100) issues.push("Percentages must add up to 100%.");
   if (resolvePopulation(pop, archetypes).total <= 0 && active.length) issues.push("The total population is zero.");
+  return issues;
+}
+
+export function groupTemplateIssues(settings: AgentSettings, maxVisitors: number): string[] {
+  if (!settings.spawn.groupSpawning) return [];
+  const issues: string[] = [], required = new Map<string, number>();
+  const available = new Map(resolvePopulation(settings.population, settings.archetypes).shares.map(s => [s.archetypeId, s.count]));
+  for (const group of settings.spawn.groupTemplates) {
+    const name = group.name.trim() || "Unnamed group";
+    if (!Number.isInteger(group.count) || group.count < 1 || group.count > 20000) issues.push(`${name}: group count must be between 1 and 20000.`);
+    const size = group.members.reduce((sum, member) => sum + member.count, 0);
+    if (size < 2 || size > MAX_GROUP_TEMPLATE_SIZE) issues.push(`${name}: choose 2–${MAX_GROUP_TEMPLATE_SIZE} members per group.`);
+    if (size > maxVisitors) issues.push(`${name}: group size exceeds the maximum visitors limit.`);
+    const seen = new Set<string>();
+    for (const member of group.members) {
+      if (!Number.isInteger(member.count) || member.count < 1) issues.push(`${name}: member counts must be positive whole numbers.`);
+      if (seen.has(member.archetypeId)) issues.push(`${name}: each agent type may appear only once.`);
+      seen.add(member.archetypeId);
+      if (!available.has(member.archetypeId)) issues.push(`${name}: an agent type is missing or disabled.`);
+      required.set(member.archetypeId, (required.get(member.archetypeId) ?? 0) + member.count * group.count);
+    }
+  }
+  for (const [id, count] of required) {
+    const capacity = available.get(id);
+    if (capacity !== undefined && count > capacity) {
+      const name = settings.archetypes.find(a => a.id === id)?.name ?? id;
+      issues.push(`Groups require ${count} ${name} visitors, but the population allows ${capacity}.`);
+    }
+  }
   return issues;
 }
 
@@ -280,7 +269,7 @@ export type SampledTraits = { interests: Record<string, number>; tendencies: Rec
 export function sampleTraits(a: AgentArchetype, rand: () => number): SampledTraits {
   const sd = a.advanced.traitVariation / 2;
   const vary = (v: number) => clamp(v + gaussian(rand) * sd, 0, 100);
-  const interests: Record<string, number> = {};
+  const interests: Record<string, number> = Object.create(null);
   for (const [label, s] of Object.entries(a.interests)) {
     if (s.mode === "disabled") { interests[label] = 0; continue; }
     const [lo, hi] = s.range ?? (s.mode === "randomized" ? [0, 100] : [s.intensity, s.intensity]);
@@ -297,7 +286,7 @@ export function interestMatch(interests: Record<string, number>, labels: readonl
   let best: number | null = null;
   for (const label of labels) {
     if (only && label !== only) continue;
-    const v = (interests[label] ?? 50) / 100;
+    const v = (Object.prototype.hasOwnProperty.call(interests, label) ? interests[label] : 50) / 100;
     if (best === null || v > best) best = v;
   }
   return best;
@@ -307,6 +296,7 @@ export function interestMatch(interests: Record<string, number>, labels: readonl
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const num = (v: unknown, def: number, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) ? clamp(v, lo, hi) : def);
+const LEGACY_PRESET_IDS = new Set(["thrill-seeker", "casual-visitor", "family", "photographer", "food-enthusiast"]);
 
 function normalizeArchetype(raw: unknown, taken: Set<string>): AgentArchetype | null {
   if (!isObj(raw)) return null;
@@ -320,7 +310,7 @@ function normalizeArchetype(raw: unknown, taken: Set<string>): AgentArchetype | 
     if (!label || !isObj(s)) continue;
     const mode = s.mode === "disabled" || s.mode === "randomized" ? s.mode : "enabled";
     const r = Array.isArray(s.range) && s.range.length === 2 ? [num(s.range[0], 0, 0, 100), num(s.range[1], 100, 0, 100)].sort((a, b) => a - b) as [number, number] : undefined;
-    base.interests[label] = { mode, intensity: num(s.intensity, 50, 0, 100), ...(r ? { range: r } : {}) };
+    base.interests = { ...base.interests, [label]: { mode, intensity: num(s.intensity, 50, 0, 100), ...(r ? { range: r } : {}) } };
   }
   if (isObj(raw.tendencies)) for (const d of TENDENCY_DEFS) base.tendencies[d.id] = num(raw.tendencies[d.id], 50, 0, 100);
   if (isObj(raw.reactions)) for (const d of REACTION_DEFS) base.reactions[d.id] = num(raw.reactions[d.id], 50, 0, 100);
@@ -342,7 +332,10 @@ export function normalizeAgentSettings(raw: unknown): AgentSettings {
   if (!isObj(raw)) return fallback;
   if (!Array.isArray(raw.archetypes)) return fallback;
   const taken = new Set<string>(), archetypes: AgentArchetype[] = [];
-  for (const r of raw.archetypes) { const a = normalizeArchetype(r, taken); if (a) { taken.add(a.id); archetypes.push(a); } }
+  for (const r of raw.archetypes) {
+    if (isObj(r) && typeof r.id === "string" && LEGACY_PRESET_IDS.has(r.id)) continue;
+    const a = normalizeArchetype(r, taken); if (a) { taken.add(a.id); archetypes.push(a); }
+  }
   const p = isObj(raw.population) ? raw.population : {};
   const entries = Array.isArray(p.archetypes) ? p.archetypes.filter(isObj) : [];
   const total = Math.round(num(p.totalPopulation, 200, 0, 100000));
@@ -355,6 +348,17 @@ export function normalizeAgentSettings(raw: unknown): AgentSettings {
   };
   if (population.mode === "percentage" && Math.abs(percentageSum(population, archetypes) - 100) > 0.5) population = normalizePercentages(population, archetypes);
   const s = isObj(raw.spawn) ? raw.spawn : {};
+  const templates: GroupTemplate[] = [];
+  if (Array.isArray(s.groupTemplates)) for (const t of s.groupTemplates) {
+    if (!isObj(t)) continue;
+    const members: GroupTemplate["members"] = [];
+    if (Array.isArray(t.members)) for (const m of t.members) {
+      if (isObj(m) && typeof m.archetypeId === "string" && m.archetypeId) {
+        members.push({ archetypeId: m.archetypeId, count: Math.round(num(m.count, 0, 0, 20000)) });
+      }
+    }
+    templates.push({ id: typeof t.id === "string" && t.id ? t.id : uid(), name: typeof t.name === "string" ? t.name : "Group", count: Math.round(num(t.count, 1, 1, 20000)), members });
+  }
   const objectives: SimObjective[] = [];
   if (Array.isArray(raw.objectives)) for (const o of raw.objectives) {
     if (!isObj(o) || typeof o.id !== "string") continue;
@@ -368,7 +372,7 @@ export function normalizeAgentSettings(raw: unknown): AgentSettings {
   const minFactor = num(d.minFactor, 0.5, 0.1, 1), maxFactor = num(d.maxFactor, 1.8, 1, 5);
   return {
     archetypes, population,
-    spawn: { gradual: s.gradual !== false, initialPopulation: Math.round(num(s.initialPopulation, 0, 0, 5000)), groupSpawning: s.groupSpawning !== false },
+    spawn: { gradual: s.gradual !== false, initialPopulation: Math.round(num(s.initialPopulation, 0, 0, 5000)), groupSpawning: s.groupSpawning !== false, groupTemplates: templates },
     objectives: list, activeObjectiveId: typeof raw.activeObjectiveId === "string" && list.some(o => o.id === raw.activeObjectiveId) ? raw.activeObjectiveId : list[0].id,
     durations: { minFactor, maxFactor, maxExtensions: Math.round(num(d.maxExtensions, 1, 0, 5)) },
   };

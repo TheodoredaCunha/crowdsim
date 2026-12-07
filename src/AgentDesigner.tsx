@@ -27,7 +27,7 @@ function TraitGroups({ defs, values, onChange }: { defs: TraitDef[]; values: Rec
   ))}</>;
 }
 
-export function AgentDesigner({ settings, setSettings, parkLabels }: { settings: AgentSettings; setSettings: (s: AgentSettings) => void; parkLabels: string[] }) {
+export function AgentDesigner({ settings, setSettings, parkLabels, addParkLabel }: { settings: AgentSettings; setSettings: (s: AgentSettings) => void; parkLabels: string[]; addParkLabel: (label: string) => void }) {
   const { archetypes } = settings;
   const [newLabel, setNewLabel] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(archetypes[0]?.id ?? null);
@@ -35,11 +35,10 @@ export function AgentDesigner({ settings, setSettings, parkLabels }: { settings:
   const [sample, setSample] = useState<ReturnType<typeof sampleTraits> | null>(null);
   const selected = archetypes.find(a => a.id === selectedId) ?? archetypes[0] ?? null;
 
-  const labelList = useMemo(() => [...new Set([...parkLabels, ...(selected ? Object.keys(selected.interests) : [])])].sort(), [parkLabels, selected]);
   const addLabel = () => {
     const label = normalizeLabel(newLabel);
     if (!label || !selected) return;
-    if (!selected.interests[label]) patch({ interests: { ...selected.interests, [label]: { mode: "enabled", intensity: 50 } } });
+    addParkLabel(label);
     setNewLabel("");
   };
   const commit = (list: AgentArchetype[]) => setSettings({ ...settings, archetypes: list, population: syncPopulation(settings.population, list) });
@@ -99,16 +98,16 @@ export function AgentDesigner({ settings, setSettings, parkLabels }: { settings:
                     onKeyDown={e => { if (e.key === "Enter") addLabel(); }} />
                   <button className="tool" onClick={addLabel} disabled={!normalizeLabel(newLabel)}>+ Add label</button>
                 </div>
-                {labelList.length === 0 && <p className="hint">No labels yet. Label a building or add one here.</p>}
-                {labelList.map(label => {
-                  const configured = selected.interests[label];
+                {parkLabels.length === 0 && <p className="hint">No labels yet. Label a building or add one here.</p>}
+                {parkLabels.map(label => {
+                  const configured = Object.prototype.hasOwnProperty.call(selected.interests, label) ? selected.interests[label] : undefined;
                   const s = configured ?? { mode: "enabled" as const, intensity: 50 };
                   const set = (p: Partial<typeof s>) => patch({ interests: { ...selected.interests, [label]: { ...s, ...p } } });
                   const range = s.range ?? [Math.max(0, s.intensity - 20), Math.min(100, s.intensity + 20)];
                   return (
                     <div key={label} className="interest-row">
                       <div className="two-fields">
-                        <strong>{label}{!parkLabels.includes(label) && <small className="field-note"> not used by any building</small>}</strong>
+                        <strong>{label}</strong>
                         <select value={s.mode} onChange={e => set({ mode: e.target.value as InterestMode, range: e.target.value === "randomized" ? range as [number, number] : s.range })}>
                           <option value="enabled">Enabled</option><option value="disabled">Disabled</option><option value="randomized">Randomized</option>
                         </select>
@@ -175,7 +174,7 @@ export function AgentDesigner({ settings, setSettings, parkLabels }: { settings:
             {traitPreview && (
               <div className="sample-box">
                 <div className="section-label">Sampled values</div>
-                {Object.keys(traitPreview.interests).map(label => <div key={label} className="sample-line"><span>{label}</span><b>{Math.round(traitPreview.interests[label])}</b></div>)}
+                {parkLabels.map(label => <div key={label} className="sample-line"><span>{label}</span><b>{Math.round(traitPreview.interests[label] ?? 50)}</b></div>)}
                 {TENDENCY_DEFS.slice(0, 6).map(d => <div key={d.id} className="sample-line"><span>{d.label}</span><b>{Math.round(traitPreview.tendencies[d.id] ?? 50)}</b></div>)}
               </div>
             )}

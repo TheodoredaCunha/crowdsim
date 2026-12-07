@@ -12,7 +12,7 @@ import { legacyObstacleShapes } from "./obstacles";
 import { CELL, UNIT_METERS, connectors, normalizeTerrain } from "./terrain";
 import { H, W } from "./canvasUtils";
 import { defaultSimConfig, normalizeSimConfig, type SimConfig } from "./simTypes";
-import { normalizeAgentSettings, type AgentSettings } from "./agentTypes";
+import { normalizeAgentSettings, normalizeLabel, type AgentSettings } from "./agentTypes";
 import { normalizeVisit } from "./visitDuration";
 
 export const PARK_FORMAT_VERSION = "1.0.0";
@@ -29,6 +29,7 @@ export type ParkFile = {
   decorations: (MapItem & { order: number })[];
   entrances: (MapItem & { order: number })[];
   library: { buildings: LibraryBuilding[]; obstacles: LibraryObstacle[] };
+  labels: string[];
   agents?: AgentSettings;
   connections: { id: string; kind: string; name: string; from: unknown; to: unknown; verticalDistance: number; slope: number }[];
 };
@@ -54,6 +55,7 @@ export function savePark(state: ParkState, name: string, simulation: SimConfig =
     decorations: of(i => i.type === "tree" || i.type === "obstacle" || i.type === "wall"),
     entrances: of(i => i.type === "entrance"),
     library: { buildings: state.buildings, obstacles: state.obstacles },
+    labels: state.labels,
     ...(agents ? { agents } : {}),
     connections: connectors(state.terrain).map(c => ({ id: c.id, kind: c.kind, name: c.name, from: c.from, to: c.to, verticalDistance: c.verticalDistance, slope: c.slope })),
   };
@@ -71,6 +73,18 @@ export function loadPark(json: string): LoadedPark {
   if (!isObj(raw)) throw new ParkFormatError(["The park file must contain a JSON object."]);
   const warnings: string[] = [];
   const problems: string[] = [];
+  const readLabels = (value: unknown, where: string): string[] => {
+    if (value === undefined) return [];
+    if (!Array.isArray(value)) { problems.push(`${where} must be a list.`); return []; }
+    const labels: string[] = [];
+    value.forEach((v, i) => {
+      if (typeof v !== "string") { problems.push(`${where}[${i}] must be a string.`); return; }
+      const label = normalizeLabel(v);
+      if (label && !labels.includes(label)) labels.push(label);
+    });
+    return labels;
+  };
+  const registry = readLabels(raw.labels, '"labels"');
   let name = "My Theme Park", simulation: SimConfig | null = null, agents: AgentSettings | null = null;
   let items: unknown[], libraryBuildings: unknown, libraryObstacles: unknown, terrainRaw: unknown;
 
@@ -117,6 +131,7 @@ export function loadPark(json: string): LoadedPark {
     for (const key of ["rotation", "elevation"]) if (entry[key] !== undefined && !isNum(entry[key])) problems.push(`${where}: "${key}" must be a number.`);
     const { __section, order, ...rest } = entry; void __section; void order;
     const item = { color: "#cccccc", name: String(entry.type), ...rest } as unknown as MapItem;
+    if (entry.labels !== undefined) item.labels = readLabels(entry.labels, `${where}.labels`);
     if (typeof item.id !== "string" || !item.id || seen.has(item.id)) { item.id = `${item.type}-${Math.random().toString(36).slice(2, 9)}`; regenerated++; }
     seen.add(item.id);
     valid.push(item);
@@ -136,5 +151,6 @@ export function loadPark(json: string): LoadedPark {
     .map(item => (item.type === "building" && !item.entrances?.length ? { ...item, entrances: defaultEntrances(item.shapes || []) } : item))
     .map(item => { if (item.visit === undefined) return item; const { visit, ...rest } = item; const ok = normalizeVisit(visit); return ok ? { ...rest, visit: ok } : rest; });
   const buildings = lb.map(b => (b.entrances?.length ? b : { ...b, entrances: defaultEntrances(b.shapes) }));
-  return { state: { items: items2, buildings, obstacles: lo, terrain: normalizeTerrain(terrainRaw) }, name, simulation, agents, removed, warnings };
+  const labels = [...new Set([...registry, ...items2.flatMap(item => item.type === "building" ? item.labels ?? [] : [])])].sort();
+  return { state: { items: items2, buildings, obstacles: lo, labels, terrain: normalizeTerrain(terrainRaw) }, name, simulation, agents, removed, warnings };
 }

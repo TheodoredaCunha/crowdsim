@@ -19,6 +19,8 @@ export type Action =
   | { type: "wait"; seconds: number }
   | { type: "visit"; plan: VisitPlan }
   | { type: "leave" };
+export type DecisionAction = Extract<Action, { type: "goto" | "wait" | "leave" }>;
+export type ArrivalAction = Extract<Action, { type: "visit" | "wait" }>;
 
 /** Read-only view of the world handed to behaviours. */
 export interface BehaviorContext {
@@ -42,9 +44,9 @@ export interface AgentBehavior {
   /** Called when choosing: lets a behaviour react to crowding, queues, closures... */
   evaluateEnvironment(agent: Agent, ctx: BehaviorContext): void;
   selectDestination(agent: Agent, ctx: BehaviorContext): Destination | null;
-  decideNextAction(agent: Agent, ctx: BehaviorContext): Action;
+  decideNextAction(agent: Agent, ctx: BehaviorContext): DecisionAction;
   /** Called on reaching a destination; returns what to do there (normally: a planned visit). */
-  handleArrival(agent: Agent, dest: Destination, ctx: BehaviorContext): Action;
+  handleArrival(agent: Agent, dest: Destination, ctx: BehaviorContext): ArrivalAction;
   /** Called when a visit's expected departure time arrives; returns extra seconds to stay (0 = leave now). */
   decideVisitEnd(agent: Agent, ctx: BehaviorContext): number;
 }
@@ -71,7 +73,7 @@ function wanderDestination(agent: Agent, ctx: BehaviorContext): Destination | nu
     const node = nav.randomNodeInComponent(agent.node, rand);
     if (node < 0) break;
     if (Math.hypot(nav.cx(node) - agent.x, nav.cy(node) - agent.y) < WANDER_MIN_DISTANCE && tries < 11) continue;
-    return { id: `wander-${node}`, itemId: "", name: "Wander", category: "Wander", x: nav.cx(node), y: nav.cy(node), node, capacity: 0, weight: 1, available: true, visit: CONTINUOUS_VISIT };
+    return { id: `wander-${node}`, itemId: "", name: "Wander", category: "Wander", x: nav.cx(node), y: nav.cy(node), node, capacity: 0, weight: 1, available: true, visit: CONTINUOUS_VISIT, labels: [] };
   }
   return null;
 }

@@ -228,13 +228,30 @@ export class NavGraph {
 
   /** True when a straight walk between two nodes stays on walkable ground at one level. */
   lineClear(a: number, b: number): boolean {
-    const x0 = this.cx(a), y0 = this.cy(a), x1 = this.cx(b), y1 = this.cy(b);
+    if (!this.isWalkable(a) || !this.isWalkable(b)) return false;
     const h = this.height[a];
     if (Math.abs(this.height[b] - h) > SAME_LEVEL) return false;
-    const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / (this.cell / 2)));
-    for (let s = 1; s < steps; s++) {
-      const i = this.cellAt(x0 + (x1 - x0) * s / steps, y0 + (y1 - y0) * s / steps);
-      if (i < 0 || !this.walkable[i] || Math.abs(this.height[i] - h) > SAME_LEVEL) return false;
+    let col = a % this.cols, row = Math.floor(a / this.cols);
+    const endCol = b % this.cols, endRow = Math.floor(b / this.cols);
+    const dx = endCol - col, dy = endRow - row, sx = Math.sign(dx), sy = Math.sign(dy);
+    const stepX = dx ? 1 / Math.abs(dx) : Infinity, stepY = dy ? 1 / Math.abs(dy) : Infinity;
+    let nextX = stepX / 2, nextY = stepY / 2;
+    const clear = (x: number, y: number) => {
+      if (x < 0 || y < 0 || x >= this.cols || y >= this.rows) return false;
+      const i = y * this.cols + x;
+      return this.walkable[i] === 1 && Math.abs(this.height[i] - h) <= SAME_LEVEL;
+    };
+    // Visit every crossed cell; a corner crossing also requires both adjoining cells to be clear.
+    while (col !== endCol || row !== endRow) {
+      if (Math.abs(nextX - nextY) < 1e-12) {
+        if (!clear(col + sx, row) || !clear(col, row + sy)) return false;
+        col += sx; row += sy; nextX += stepX; nextY += stepY;
+      } else if (nextX < nextY) {
+        col += sx; nextX += stepX;
+      } else {
+        row += sy; nextY += stepY;
+      }
+      if (!clear(col, row)) return false;
     }
     return true;
   }
@@ -291,17 +308,39 @@ export class NavGraph {
     return null;
   }
 
-  /** Turns a node path into smooth waypoints. Ramps and stairs keep their real endpoints so agents climb along them. */
-  toRoute(path: number[]): Waypoint[] {
+  /** Turns a node path into waypoints. Ramps and stairs keep their real endpoints so agents climb along them. */
+  toRoute(path: number[], rand?: () => number, groupSide = 0): Waypoint[] {
     const route: Waypoint[] = [];
     let runStart = 0;
+    const addWalk = (node: number) => route.push({ x: this.cx(node), y: this.cy(node), z: this.height[node], link: "walk" });
+    // Try bounded lateral detours, shrinking or skipping them when the space is constrained.
+    const addVariation = (start: number, end: number) => {
+      if (!rand || !this.lineClear(start, end)) return;
+      const x0 = this.cx(start), y0 = this.cy(start), dx = this.cx(end) - x0, dy = this.cy(end) - y0;
+      const length = Math.hypot(dx, dy), count = Math.min(12, Math.floor(length / (this.cell * 5)));
+      if (!count) return;
+      let previous = start;
+      for (let n = 1; n <= count; n++) {
+        const fraction = n / (count + 1), side = groupSide || (rand() < 0.5 ? -1 : 1);
+        const offset = this.cell * (1.2 + rand() * 1.3) * side;
+        for (const scale of [1, 0.6, 0.3]) {
+          const candidate = this.cellAt(x0 + dx * fraction - dy / length * offset * scale, y0 + dy * fraction + dx / length * offset * scale);
+          if (candidate < 0 || candidate === previous || candidate === end || !this.isWalkable(candidate)) continue;
+          if (!this.lineClear(previous, candidate) || !this.lineClear(candidate, end)) continue;
+          addWalk(candidate);
+          previous = candidate;
+          break;
+        }
+      }
+    };
     const flush = (end: number) => {
       // String-pull each level run: skip nodes while a straight line stays clear.
       let i = runStart;
       while (i < end) {
         let j = end;
         while (j > i + 1 && !this.lineClear(path[i], path[j])) j--;
-        route.push({ x: this.cx(path[j]), y: this.cy(path[j]), z: this.height[path[j]], link: "walk" });
+        addVariation(path[i], path[j]);
+        addWalk(path[j]);
         i = j;
       }
     };

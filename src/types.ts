@@ -10,4 +10,4 @@ export type Ramp = { id:string; name:string; kind:"straight"; points:[Point,Poin
 export type Staircase = { id:string; name:string; kind:"straight"; points:[Point,Point]; width:number; steps:number; startHeight:number; endHeight:number };
 export type ElevationCell = { cx:number; cy:number; height:number };
 export type Terrain = { zones:ElevationZone[]; ramps:Ramp[]; stairs:Staircase[]; paint:ElevationCell[] };
-export type ParkState = { items:MapItem[]; buildings:LibraryBuilding[]; obstacles:LibraryObstacle[]; terrain:Terrain };
+export type ParkState = { items:MapItem[]; buildings:LibraryBuilding[]; obstacles:LibraryObstacle[]; labels:string[]; terrain:Terrain };

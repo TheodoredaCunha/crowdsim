@@ -8,7 +8,7 @@ import { NavGraph, STEP_UP } from "./simNav";
 import { AGENT_RADIUS } from "./simMovement";
 import { SPEEDS, type SimulationEngine } from "./simEngine";
 import type { Agent, SimConfig, SimStats } from "./simTypes";
-import { populationIssues, type AgentSettings } from "./agentTypes";
+import { groupTemplateIssues, populationIssues, type AgentSettings } from "./agentTypes";
 import { PopulationPanel } from "./PopulationPanel";
 
 type Props = {
@@ -67,7 +67,7 @@ export function SimulationView({ engine, park, config, setConfig, agents, setAge
   useEffect(() => { engine.setConfig(config); }, [engine, config]);
   useEffect(() => { engine.setAgentSettings(agents); }, [engine, agents]);
   const [panel, setPanel] = useState<"run" | "population">("run");
-  const issues = populationIssues(agents.population, agents.archetypes);
+  const issues = [...populationIssues(agents.population, agents.archetypes), ...groupTemplateIssues(agents, config.maxVisitors)];
 
   // Statistics refresh a few times per second; agent positions never go through React state.
   useEffect(() => { const t = setInterval(() => setStats(engine.stats()), 250); return () => clearInterval(t); }, [engine]);
@@ -169,6 +169,7 @@ export function SimulationView({ engine, park, config, setConfig, agents, setAge
         {idle ? <button className="primary" onClick={start} disabled={issues.length > 0} title={issues[0]}>▶ Start</button> : running ? <button className="primary" onClick={pause}>❚❚ Pause</button> : <button className="primary" onClick={resume}>▶ Resume</button>}
         <button className="ghost" disabled={idle} onClick={stop}>■ Stop / reset</button>
       </div>
+      {idle && issues.map(issue => <div key={issue} className="hint issue-hint">{issue}</div>)}
       <div className="section-label spaced">SPEED</div>
       <div className="speed-row">{SPEEDS.map(s => <button key={s} className={`tool ${speed === s ? "chosen" : ""}`} onClick={() => chooseSpeed(s)}>{s}×</button>)}</div>
       <div className="section-label spaced">VISITORS</div>

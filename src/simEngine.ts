@@ -4,12 +4,12 @@ import type { ParkState } from "./types";
 import { UNIT_METERS } from "./terrain";
 import { NavGraph, buildDestinations, buildEntrances, type EntrancePoint } from "./simNav";
 import { defaultSimConfig, type Agent, type AgentGroup, type Destination, type SimConfig, type SimStats } from "./simTypes";
-import { behaviors, type Action, type BehaviorContext, type VisitPlan } from "./simBehavior";
+import { behaviors, type DecisionAction, type BehaviorContext, type VisitPlan } from "./simBehavior";
 import { ARRIVED, BLOCKED, SpatialHash, moveAgent } from "./simMovement";
 import { Spawner } from "./simSpawner";
 import {
-  buildSpawnPlan, defaultAgentSettings, peekFromPlan, planRemaining, resolvePopulation, sampleTraits,
-  type AgentArchetype, type AgentSettings, type SpawnPlan,
+  buildSpawnPlan, defaultAgentSettings, groupTemplateIssues, peekFromPlan, planRemaining, populationIssues, resolvePopulation, sampleTraits,
+  type AgentArchetype, type AgentSettings, type GroupTemplate, type SpawnPlan,
 } from "./agentTypes";
 import { CONTINUOUS_VISIT, gaussian } from "./visitDuration";
 
@@ -49,6 +49,7 @@ export class SimulationEngine {
   private archetypes = new Map<string, AgentArchetype>();
   private burst = 0;
   private burstCursor = 0;
+  private templateQueue: { template: GroupTemplate; remaining: number }[] = [];
   private pending: { groupId: string; archetypeId: string; remaining: number; entrance: EntrancePoint } | null = null;
   private ctx: BehaviorContext = this.makeCtx();
 
@@ -71,6 +72,8 @@ export class SimulationEngine {
   }
 
   start(park: ParkState, config: SimConfig, settings: AgentSettings = this.settings) {
+    const issues = [...populationIssues(settings.population, settings.archetypes), ...groupTemplateIssues(settings, config.maxVisitors)];
+    if (issues.length) throw new Error(issues.join(" "));
     this.status = "idle";
     this.setConfig(config);
     this.setAgentSettings(settings);
@@ -96,6 +99,7 @@ export class SimulationEngine {
     this.spawner.reset();
     this.groups.clear(); this.occupied.clear(); this.pending = null; this.burstCursor = 0;
     this.plan = buildSpawnPlan(this.settings.population, this.settings.archetypes);
+    this.templateQueue = this.settings.spawn.groupSpawning ? this.settings.spawn.groupTemplates.map(template => ({ template, remaining: template.count })) : [];
     const total = resolvePopulation(this.settings.population, this.settings.archetypes).total;
     this.burst = this.settings.spawn.gradual ? Math.min(this.settings.spawn.initialPopulation, total) : Infinity;
     this.ctx = this.makeCtx();
@@ -140,10 +144,58 @@ export class SimulationEngine {
     // Initial population: placed straight away (as many as fit; the rest follows as space frees up).
     let fails = 0;
     while (this.burst > 0 && this.room() > 0 && fails < usable.length) {
-      if (this.spawnVisitor(usable[this.burstCursor++ % usable.length])) { this.burst--; this.totalSpawned++; fails = 0; } else fails++;
+      const template = this.templateQueue.find(g => g.remaining > 0)?.template;
+      const size = template?.members.reduce((sum, m) => sum + m.count, 0) ?? 1;
+      if (this.settings.spawn.gradual && this.burst < size) { this.burst = 0; break; }
+      const spawned = this.spawnBatch(usable[this.burstCursor++ % usable.length], this.room());
+      if (spawned) { this.burst -= spawned; this.totalSpawned += spawned; fails = 0; } else fails++;
     }
     if (!this.settings.spawn.gradual) return;
-    this.totalSpawned += this.spawner.update(dt, this.config, this.entrances, this.room(), e => this.spawnVisitor(e));
+    this.totalSpawned += this.spawner.update(dt, this.config, this.entrances, this.room(), (e, room) => this.spawnBatch(e, room));
+  }
+
+  private spawnBatch(entrance: EntrancePoint, room: number): number {
+    const scheduled = this.templateQueue.find(g => g.remaining > 0);
+    if (!scheduled) return this.spawnVisitor(entrance) ? 1 : 0;
+    const template = scheduled.template, size = template.members.reduce((sum, m) => sum + m.count, 0);
+    if (room < size) return 0;
+    const resolved = template.members.map(member => {
+      const arch = this.archetypes.get(member.archetypeId);
+      const entry = this.plan.find(p => p.archetypeId === member.archetypeId);
+      if (!arch || !entry || entry.target - entry.spawned < member.count) throw new Error(`Cannot spawn group "${template.name}": agent population is no longer available.`);
+      return { member, arch, entry };
+    });
+    const nav = this.nav!, nodes: number[] = [];
+    for (let ring = 0; ring <= 10 && nodes.length < size; ring++) {
+      for (let dy = -ring; dy <= ring && nodes.length < size; dy++) for (let dx = -ring; dx <= ring && nodes.length < size; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+        const node = nav.cellAt(nav.cx(entrance.node) + dx * nav.cell, nav.cy(entrance.node) + dy * nav.cell);
+        if (!nav.isWalkable(node) || !nav.lineClear(entrance.node, node)) continue;
+        const x = nav.cx(node), y = nav.cy(node), n = this.hash.query(x, y, this.scratch);
+        let free = true;
+        for (let k = 0; k < n && free; k++) free = Math.hypot(this.scratch[k].x - x, this.scratch[k].y - y) >= 8;
+        if (free) nodes.push(node);
+      }
+    }
+    if (nodes.length < size) return 0;
+    const members: Agent[] = [], id = `g${this.nextGroup++}`;
+    for (const { member, arch, entry } of resolved) {
+      for (let i = 0; i < member.count; i++) {
+        const node = nodes[members.length];
+        members.push(this.createAgent(node, nav.cx(node), nav.cy(node), arch.id, arch, id));
+      }
+      entry.spawned += member.count;
+    }
+    const first = resolved[0].arch;
+    const group: AgentGroup = { id, leader: null, members, cohesion: first.social.cohesion, formation: first.social.formation };
+    this.electLeader(group);
+    if (group.leader) {
+      const leaderArch = this.archetypes.get(group.leader.archetypeId)!;
+      group.cohesion = leaderArch.social.cohesion; group.formation = leaderArch.social.formation;
+      this.agents.splice(this.agents.length - size, size, ...members.filter(a => a !== group.leader), group.leader);
+    }
+    this.groups.set(id, group); scheduled.remaining--;
+    return members.length;
   }
 
   // Decides who arrives next (an individual or part of a group) and places them at an entrance.
@@ -206,29 +258,33 @@ export class SimulationEngine {
       let free = true;
       for (let k = 0; k < n && free; k++) free = Math.hypot(this.scratch[k].x - x, this.scratch[k].y - y) >= 6;
       if (!free) continue;
-      // Each visitor gets its own values, drawn from its archetype (neutral when it has none).
-      const traits = arch ? sampleTraits(arch, this.rand) : { interests: {}, tendencies: {}, reactions: {} };
-      const pace = 0.7 + 0.6 * (traits.tendencies.walkingSpeed ?? 50) / 100;
-      const spread = 1 + (this.rand() - 0.5) * 2 * (arch ? arch.advanced.speedVariation : 15) / 100;
-      const a: Agent = {
-        id: this.nextId++, behaviorId: "general-visitor", archetypeId, color: arch?.color ?? "#2f7d4f", ...traits,
-        leadership: (arch?.social.leaderTendency ?? 50) + gaussian(this.rand) * 15, groupId, currentLocationId: null, visit: null, visited: new Set(),
-        x, y, z: nav.height[e.node], dir: 0,
-        baseSpeed: this.config.walkSpeed / UNIT_METERS * pace * spread, speed: 0,
-        state: "choosing", leaving: false, hidden: false, dest: null, lastDestId: null, route: [], routeIndex: 0,
-        spawnTime: this.time, timer: 0, stuck: 0, ghost: 0, node: e.node,
-      };
-      this.agents.push(a); this.hash.insert(a);
-      return a;
+      return this.createAgent(e.node, x, y, archetypeId, arch, groupId);
     }
     return null;
+  }
+
+  private createAgent(node: number, x: number, y: number, archetypeId: string, arch: AgentArchetype | undefined, groupId: string | null): Agent {
+    const nav = this.nav!;
+    const traits = arch ? sampleTraits(arch, this.rand) : { interests: {}, tendencies: {}, reactions: {} };
+    const pace = 0.7 + 0.6 * (traits.tendencies.walkingSpeed ?? 50) / 100;
+    const spread = 1 + (this.rand() - 0.5) * 2 * (arch ? arch.advanced.speedVariation : 15) / 100;
+    const a: Agent = {
+      id: this.nextId++, behaviorId: "general-visitor", archetypeId, color: arch?.color ?? "#2f7d4f", ...traits,
+      leadership: (arch?.social.leaderTendency ?? 50) + gaussian(this.rand) * 15, groupId, currentLocationId: null, visit: null, visited: new Set(),
+      x, y, z: nav.height[node], dir: 0,
+      baseSpeed: this.config.walkSpeed / UNIT_METERS * pace * spread, speed: 0,
+      state: "choosing", leaving: false, hidden: false, dest: null, lastDestId: null, route: [], routeIndex: 0,
+      spawnTime: this.time, timer: 0, stuck: 0, ghost: 0, node,
+    };
+    this.agents.push(a); this.hash.insert(a);
+    return a;
   }
 
   private decide(a: Agent) {
     this.apply(a, behaviors[a.behaviorId].decideNextAction(a, this.ctx));
   }
 
-  private apply(a: Agent, action: Action) {
+  private apply(a: Agent, action: DecisionAction) {
     if (action.type === "wait") { a.state = "idle"; a.timer = action.seconds; a.speed = 0; return; }
     if (action.type === "leave") {
       a.leaving = true;
@@ -254,7 +310,8 @@ export class SimulationEngine {
   private routeTo(a: Agent, dest: Destination) {
     const path = this.nav!.findPath(a.node, dest.node);
     if (!path) { a.lastDestId = dest.id; a.state = "idle"; a.timer = 2; a.speed = 0; return; }
-    a.dest = dest; a.route = this.nav!.toRoute(path); a.routeIndex = 0; a.state = "walking"; a.stuck = 0;
+    // Alternating sides give group members separate lanes without changing their destination.
+    a.dest = dest; a.route = this.nav!.toRoute(path, () => this.rand(), a.groupId ? (a.id % 2 ? 1 : -1) : 0); a.routeIndex = 0; a.state = "walking"; a.stuck = 0;
   }
 
   // Route could not be followed (rare): plan again from where we are, passing through neighbours for a moment.

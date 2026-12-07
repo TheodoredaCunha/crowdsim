@@ -1,6 +1,6 @@
 import {
-  OBJECTIVE_CATEGORIES, activeEntries, convertMode, normalizePercentages, percentageSum, populationIssues, resolvePopulation, setEnabled, setPercentage,
-  type AgentSettings,
+  MAX_GROUP_TEMPLATE_SIZE, OBJECTIVE_CATEGORIES, activeEntries, convertMode, groupTemplateIssues, normalizePercentages, percentageSum, populationIssues, resolvePopulation, setEnabled, setPercentage,
+  type AgentSettings, type GroupTemplate,
 } from "./agentTypes";
 import type { SimConfig } from "./simTypes";
 import { BellSlider } from "./BellSlider";
@@ -11,11 +11,17 @@ export function PopulationPanel({ settings, setSettings, config, setConfig, disa
   const { archetypes, population: pop, spawn, objectives, durations } = settings;
   const setPop = (p: typeof pop) => setSettings({ ...settings, population: p });
   const { shares, total } = resolvePopulation(pop, archetypes);
-  const issues = populationIssues(pop, archetypes);
+  const issues = [...populationIssues(pop, archetypes), ...groupTemplateIssues(settings, config.maxVisitors)];
   const objective = objectives.find(o => o.id === settings.activeObjectiveId) ?? objectives[0];
   const patchObjective = (p: Partial<typeof objective>) => setSettings({ ...settings, objectives: objectives.map(o => (o.id === objective.id ? { ...o, ...p } : o)) });
   const share = (id: string) => shares.find(s => s.archetypeId === id);
   const numeric = (v: string, lo: number, hi: number) => Math.min(hi, Math.max(lo, Number(v) || 0));
+  const updateGroup = (id: string, patch: Partial<GroupTemplate>) => setSettings({ ...settings, spawn: { ...spawn, groupTemplates: spawn.groupTemplates.map(g => g.id === id ? { ...g, ...patch } : g) } });
+  const setMemberCount = (group: GroupTemplate, archetypeId: string, count: number) => {
+    const members = group.members.filter(m => m.archetypeId !== archetypeId);
+    if (count > 0) members.push({ archetypeId, count });
+    updateGroup(group.id, { members });
+  };
 
   return (
     <fieldset className="population" disabled={disabled}>
@@ -30,7 +36,6 @@ export function PopulationPanel({ settings, setSettings, config, setConfig, disa
       )}
       {pop.mode === "exact" && <div className="hint">Total: <b>{total}</b> visitors</div>}
 
-      {archetypes.length === 0 && <div className="hint issue-hint">No archetypes. Create some in the Agent Designer tab.</div>}
       {pop.archetypes.map(entry => {
         const a = archetypes.find(x => x.id === entry.archetypeId);
         if (!a) return null;
@@ -73,6 +78,20 @@ export function PopulationPanel({ settings, setSettings, config, setConfig, disa
       {spawn.gradual && <div className="field"><label>Initial population (immediate)</label>
         <input type="number" min={0} max={20000} value={spawn.initialPopulation} onChange={e => setSettings({ ...settings, spawn: { ...spawn, initialPopulation: Math.round(numeric(e.target.value, 0, 20000)) } })} /></div>}
       <label className="toggle"><input type="checkbox" checked={spawn.groupSpawning} onChange={e => setSettings({ ...settings, spawn: { ...spawn, groupSpawning: e.target.checked } })} /> Allow group spawning</label>
+      <div className="section-label spaced">GROUP TEMPLATES</div>
+      <p className="hint">Set the number of groups and members of each agent type. Members count toward the population above and arrive together at one entrance (up to {MAX_GROUP_TEMPLATE_SIZE} per group).</p>
+      {!spawn.groupSpawning && <div className="hint">Enable group spawning to use these templates.</div>}
+      {spawn.groupTemplates.map(group => (
+        <div className="pop-row" key={group.id}>
+          <label className="field"><span>Group name</span><input value={group.name} onChange={e => updateGroup(group.id, { name: e.target.value })} /></label>
+          <label className="field"><span>Number of groups</span><input type="number" min={1} max={20000} value={group.count} onChange={e => updateGroup(group.id, { count: Math.round(numeric(e.target.value, 1, 20000)) })} /></label>
+          {archetypes.map(a => <label className="field" key={a.id}><span>{a.name} per group</span><input type="number" min={0} max={MAX_GROUP_TEMPLATE_SIZE} value={group.members.find(m => m.archetypeId === a.id)?.count ?? 0}
+            onChange={e => setMemberCount(group, a.id, Math.round(numeric(e.target.value, 0, MAX_GROUP_TEMPLATE_SIZE)))} /></label>)}
+          {group.members.filter(m => !archetypes.some(a => a.id === m.archetypeId)).map(m => <div className="hint issue-hint" key={m.archetypeId}>Missing agent type ({m.archetypeId}) <button className="link-btn" onClick={() => setMemberCount(group, m.archetypeId, 0)}>Remove</button></div>)}
+          <button className="tool" onClick={() => setSettings({ ...settings, spawn: { ...spawn, groupTemplates: spawn.groupTemplates.filter(g => g.id !== group.id) } })}>Delete group template</button>
+        </div>
+      ))}
+      <button className="tool" onClick={() => setSettings({ ...settings, spawn: { ...spawn, groupTemplates: [...spawn.groupTemplates, { id: `group-${Math.random().toString(36).slice(2, 9)}`, name: `Group ${spawn.groupTemplates.length + 1}`, count: 1, members: [] }] } })}>+ Add group template</button>
 
       <div className="section-label spaced">SIMULATION OBJECTIVE</div>
       {objectives.length === 0 || !objective ? <div className="hint">No objectives defined.</div> : (
