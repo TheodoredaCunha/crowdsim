@@ -11,10 +11,12 @@ Then open the local URL printed by Vite.
 
 ## Deploy to GitHub Pages
 In the repository's **Settings → Pages**, choose **GitHub Actions** as the source.
-Push to `main` or run the deploy workflow manually from the Actions tab. The site
-is published at https://theodoredacunha.github.io/crowdsim/. If the repository
-name changes, update the Vite `base` path to match. Browser-local saved parks do
-not transfer between localhost and the published site; export and import them.
+Publishing directly from a branch serves the unbuilt source and will not work.
+Push to `main` or run **Deploy to GitHub Pages** manually from the Actions tab,
+and check that both the build and deploy jobs succeed. The site is published at
+https://theodoredacunha.github.io/crowdsim/. If the repository name changes,
+update the Vite `base` path to match. Browser-local saved parks do not transfer
+between localhost and the published site; export and import them.
 
 ## Included
 - Top-down park canvas with optional grid, unbounded panning, and zoom
